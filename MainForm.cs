@@ -12,10 +12,42 @@ internal sealed class MainForm : Form
         BackColor = SystemColors.Control,
     };
 
+    private readonly ToolTip _pathTip = new();
+
     private void UpdatePathBar()
     {
         var p = _active?.FullPathInfo ?? "";
         _pathBar.Text = p.Length == 0 ? Loc.T("thispc") : p;
+    }
+
+    /// <summary>A plain click on the path bar copies the whole path (a drag-selection is left alone for manual copy).</summary>
+    private void OnPathBarClick(object? s, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || _pathBar.SelectionLength > 0) return;
+        var p = _active?.FullPathInfo ?? "";
+        if (p.Length == 0) return; // "This PC" is not a path
+        try { Clipboard.SetText(p); }
+        catch (System.Runtime.InteropServices.ExternalException) { return; } // clipboard busy in another app
+        ShowToast(Loc.T("path.copied"));
+    }
+
+    // ---------------------------------------------------------------- toast (short notice above the path bar)
+    private readonly Label _toast = new()
+    {
+        AutoSize = true, Visible = false, BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(10, 5, 10, 5),
+        BackColor = SystemColors.Info, ForeColor = SystemColors.InfoText, UseMnemonic = false,
+    };
+    private readonly System.Windows.Forms.Timer _toastTimer = new() { Interval = 1500 };
+
+    private void ShowToast(string text)
+    {
+        _toast.Text = text;
+        _toast.Size = _toast.PreferredSize;
+        _toast.Location = new Point((ClientSize.Width - _toast.Width) / 2, _pathBar.Top - _toast.Height - 8);
+        _toast.Visible = true;
+        _toast.BringToFront();
+        _toastTimer.Stop();
+        _toastTimer.Start();
     }
 
     public MainForm()
@@ -74,11 +106,14 @@ internal sealed class MainForm : Form
         Controls.Add(_pathBar); // added after favs so it spans the full window width
         Controls.Add(tools);
         Controls.Add(BuildMenu()); // added last = docked at the very top
+        Controls.Add(_toast);      // not docked: floats over the panes while visible
+        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toast.Visible = false; };
+        _toast.Click += (_, _) => { _toastTimer.Stop(); _toast.Visible = false; };
+        _pathBar.MouseClick += OnPathBarClick;
         Loc.Changed += ApplyLanguage;
         ApplyLanguage();
 
-        foreach (var path in session?.Panes ?? new())
-            AddPane(NearestExisting(path), null);
+        AddPanes(session?.Panes ?? new(), session?.PaneNames);
         if (_panes.Count == 0)
         {
             AddPane(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), null);
@@ -286,8 +321,14 @@ internal sealed class MainForm : Form
     private sealed class ProfileData
     {
         public List<string> Panes { get; set; } = new();
+        /// <summary>Optional pane names, parallel to <see cref="Panes"/> ("" = unnamed). Absent in older files.</summary>
+        public List<string>? Names { get; set; }
         public int Active { get; set; }
     }
+
+    /// <summary>Profile menu tooltip: one line per pane, "name: path" when the pane is named.</summary>
+    private static string DescribePanes(ProfileData p) => string.Join("\n", p.Panes.Select((path, i) =>
+        p.Names?.ElementAtOrDefault(i) is { Length: > 0 } n ? $"{n}: {path}" : path));
 
     private static readonly string ProfilesPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PiExplorer", "profiles.json");
@@ -333,7 +374,7 @@ internal sealed class MainForm : Form
         foreach (var name in names)
         {
             var n = name;
-            var item = new ToolStripMenuItem(n) { ToolTipText = string.Join("\n", all[n].Panes) };
+            var item = new ToolStripMenuItem(n) { ToolTipText = DescribePanes(all[n]) };
             item.Click += (_, _) => LoadProfile(n);
             root.DropDownItems.Add(item);
         }
@@ -372,8 +413,13 @@ internal sealed class MainForm : Form
     private ProfileData CurrentProfile() => new()
     {
         Panes = _panes.Select(p => p.CurrentPath).ToList(),
+        Names = CurrentPaneNames(),
         Active = _active == null ? 0 : Math.Max(0, _panes.IndexOf(_active)),
     };
+
+    /// <summary>Names of the open panes, or null when none is named (keeps the saved files unchanged).</summary>
+    private List<string>? CurrentPaneNames() =>
+        _panes.Any(p => p.PaneName.Length > 0) ? _panes.Select(p => p.PaneName).ToList() : null;
 
     private void SaveProfile()
     {
@@ -398,13 +444,13 @@ internal sealed class MainForm : Form
         _panes.Clear();
         _active = _previous = null;
         foreach (var p in old) { _host.Controls.Remove(p); p.Dispose(); }
-        foreach (var path in prof.Panes) AddPane(NearestExisting(path), null);
+        AddPanes(prof.Panes, prof.Names);
         var target = _panes[Math.Clamp(prof.Active, 0, _panes.Count - 1)];
         SetActive(target);
         target.FocusList();
     }
 
-    private string? AskName(string title, string label)
+    private string? AskName(string title, string label, string initial = "")
     {
         using var f = new Form
         {
@@ -412,7 +458,7 @@ internal sealed class MainForm : Form
             MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, ClientSize = new Size(360, 100),
         };
         var l = new Label { Text = label, Left = 12, Top = 12, Width = 336, AutoSize = false };
-        var tb = new TextBox { Left = 12, Top = 36, Width = 336 };
+        var tb = new TextBox { Left = 12, Top = 36, Width = 336, Text = initial };
         var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 192, Top = 66, Width = 75 };
         var cancel = new Button { Text = Loc.T("btn.cancel"), DialogResult = DialogResult.Cancel, Left = 273, Top = 66, Width = 75 };
         f.Controls.AddRange(new Control[] { l, tb, ok, cancel });
@@ -427,6 +473,7 @@ internal sealed class MainForm : Form
         foreach (var (item, key) in _localized) { item.Text = Loc.T(key); item.ToolTipText = Loc.T(key); }
         foreach (var (code, mi) in _langItems) mi.Checked = code == Loc.Setting;
         foreach (var (code, mi) in _colourItems) mi.Checked = code == ThemeSetting;
+        _pathTip.SetToolTip(_pathBar, Loc.T("path.copytip"));
         UpdatePathBar();
     }
 
@@ -435,6 +482,7 @@ internal sealed class MainForm : Form
     private sealed class SessionData
     {
         public List<string> Panes { get; set; } = new();
+        public List<string>? PaneNames { get; set; }
         public int Active { get; set; }
         public bool FoldersOpenInNewPane { get; set; } = true;
         public bool ShowHidden { get; set; }
@@ -467,6 +515,7 @@ internal sealed class MainForm : Form
             var s = new SessionData
             {
                 Panes = _panes.Select(p => p.CurrentPath).ToList(),
+                PaneNames = CurrentPaneNames(),
                 Active = _active == null ? 0 : Math.Max(0, _panes.IndexOf(_active)),
                 FoldersOpenInNewPane = AppOptions.FoldersOpenInNewPane,
                 ShowHidden = AppOptions.ShowHidden,
@@ -519,6 +568,7 @@ internal sealed class MainForm : Form
         p.MoveToOther += src => Transfer(true, src);
         p.FilesChanged += RefreshAll;
         p.PaneDropped += MovePane;
+        p.NameRequested += RenamePane;
         p.StatusChanged += src => { if (src == _active) { UpdatePathBar(); SchedulePreview(); } };
         p.Navigate(path);
 
@@ -527,6 +577,19 @@ internal sealed class MainForm : Form
         Rebuild();
         SetActive(p);
         return p;
+    }
+
+    /// <summary>Restores saved panes in order; names (optional, may be shorter or missing) are matched by position.</summary>
+    private void AddPanes(List<string> paths, List<string>? names)
+    {
+        for (var i = 0; i < paths.Count; i++)
+            AddPane(NearestExisting(paths[i]), null).PaneName = names?.ElementAtOrDefault(i) ?? "";
+    }
+
+    private void RenamePane(FilePane p)
+    {
+        var name = AskName(Loc.T("pane.nametitle"), Loc.T("pane.namelabel"), p.PaneName);
+        if (name != null) p.PaneName = name;
     }
 
     /// <summary>Drag-and-drop reorder: the dragged pane takes the slot of the pane it was dropped on.</summary>

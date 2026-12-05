@@ -15,6 +15,7 @@ internal sealed class FilePane : UserControl
     public event Action<FilePane>? MoveToOther;
     public event Action? FilesChanged;
     public event Action<FilePane, FilePane>? PaneDropped;   // (dragged pane, pane it was dropped on)
+    public event Action<FilePane>? NameRequested;           // user wants to (re)name this pane
 
     private const string PaneFormat = "PiExplorer.Pane";
     private static FilePane? _dragging;
@@ -44,6 +45,29 @@ internal sealed class FilePane : UserControl
 
     public string CurrentPath { get; private set; } = "";   // "" = This PC (drive list)
     private bool _active, _target;
+
+    // optional user-given name, shown as a title strip above the path bar (hidden when empty)
+    private readonly Label _title = new()
+    {
+        Dock = DockStyle.Top, Height = 22, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
+        Padding = new Padding(6, 0, 0, 0), Visible = false, UseMnemonic = false,
+    };
+    private readonly ContextMenuStrip _nameMenu = new();
+    private readonly ToolStripMenuItem _nameItem = new(), _unnameItem = new();
+    private string _paneName = "";
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string PaneName
+    {
+        get => _paneName;
+        set
+        {
+            _paneName = value?.Trim() ?? "";
+            _title.Text = _paneName;
+            _title.Visible = _paneName.Length > 0;
+            _gripTip.SetToolTip(_title, _paneName);
+        }
+    }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool IsActive { get => _active; set { _active = value; UpdateColors(); } }
@@ -93,7 +117,18 @@ internal sealed class FilePane : UserControl
             try { _grip.DoDragDrop(new DataObject(PaneFormat, "pane"), DragDropEffects.Move); }
             finally { _dragging = null; }
         };
-        foreach (var c in new Control[] { _bar, _status, _path, _grip })
+        // naming: double-click the grip or the title, or right-click either for the menu
+        _title.Font = new Font(Font, FontStyle.Bold);
+        _nameItem.Click += (_, _) => NameRequested?.Invoke(this);
+        _unnameItem.Click += (_, _) => PaneName = "";
+        _nameMenu.Items.AddRange(new ToolStripItem[] { _nameItem, _unnameItem });
+        _nameMenu.Opening += (_, _) => _unnameItem.Visible = _paneName.Length > 0;
+        _grip.ContextMenuStrip = _title.ContextMenuStrip = _nameMenu;
+        _grip.DoubleClick += (_, _) => NameRequested?.Invoke(this);
+        _title.DoubleClick += (_, _) => NameRequested?.Invoke(this);
+        _title.MouseDown += (_, _) => Activated?.Invoke(this);
+
+        foreach (var c in new Control[] { _bar, _status, _path, _grip, _title })
         {
             c.AllowDrop = true;
             c.DragEnter += OnPaneDrag;
@@ -119,6 +154,7 @@ internal sealed class FilePane : UserControl
         Controls.Add(_list);
         Controls.Add(_status);
         Controls.Add(_bar);
+        Controls.Add(_title); // added after the bar = docked above it
         UpdateColors();
 
         // navigation
@@ -191,6 +227,8 @@ internal sealed class FilePane : UserControl
         Tip(_back, "pane.back"); Tip(_up, "pane.up"); Tip(_refresh, "pane.refresh");
         Tip(_newPane, "pane.dup"); Tip(_close, "tb.closepane");
         _gripTip.SetToolTip(_grip, Loc.T("pane.grip"));
+        _nameItem.Text = Loc.T("pane.name");
+        _unnameItem.Text = Loc.T("pane.unname");
         _list.Columns[0].Text = Loc.T("col.name");
         _list.Columns[1].Text = Loc.T("col.size");
         _list.Columns[2].Text = Loc.T("col.modified");
@@ -198,7 +236,7 @@ internal sealed class FilePane : UserControl
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { Loc.Changed -= OnLanguageChanged; _watcher?.Dispose(); _debounce.Dispose(); }
+        if (disposing) { Loc.Changed -= OnLanguageChanged; _watcher?.Dispose(); _debounce.Dispose(); _nameMenu.Dispose(); }
         base.Dispose(disposing);
     }
 
@@ -230,7 +268,7 @@ internal sealed class FilePane : UserControl
             : _active ? (dark ? Color.FromArgb(34, 74, 124) : Color.FromArgb(173, 214, 255))
             : _target ? (dark ? Color.FromArgb(120, 84, 24) : Color.FromArgb(255, 226, 170))
             : SystemColors.Control;
-        _status.BackColor = _bar.BackColor;
+        _status.BackColor = _title.BackColor = _bar.BackColor;
     }
 
     // ---------------------------------------------------------------- navigation
@@ -461,6 +499,8 @@ internal sealed class FilePane : UserControl
         }
         m.Items.Add(Loc.T("ctx.newfolder"), null, (_, _) => CreateFolder());
         m.Items.Add(Loc.T("pane.refresh"), null, (_, _) => Refresh());
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Loc.T("pane.name"), null, (_, _) => NameRequested?.Invoke(this));
         m.Show(_list, at);
     }
 
