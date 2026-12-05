@@ -94,6 +94,8 @@ internal static class Loc
         ["msg.targetpc"] = new[] { "The target pane shows 'This PC'. Open a folder there first.", "Der Zielbereich zeigt „Dieser PC“. Öffnen Sie dort zuerst einen Ordner.", "El panel de destino muestra «Este equipo». Abra primero una carpeta allí." },
         ["err.nofolder"] = new[] { "Cannot find folder:\n{0}", "Ordner nicht gefunden:\n{0}", "No se encuentra la carpeta:\n{0}" },
         ["err.badname"] = new[] { "Invalid characters in name.", "Ungültige Zeichen im Namen.", "Caracteres no válidos en el nombre." },
+        ["path.copytip"] = new[] { "Click to copy the path", "Klicken, um den Pfad zu kopieren", "Haga clic para copiar la ruta" },
+        ["path.copied"] = new[] { "Path copied to clipboard", "Pfad in die Zwischenablage kopiert", "Ruta copiada al portapapeles" },
         ["rename.title"] = new[] { "Rename", "Umbenennen", "Cambiar nombre" },
 
         // pane

@@ -12,10 +12,42 @@ internal sealed class MainForm : Form
         BackColor = SystemColors.Control,
     };
 
+    private readonly ToolTip _pathTip = new();
+
     private void UpdatePathBar()
     {
         var p = _active?.FullPathInfo ?? "";
         _pathBar.Text = p.Length == 0 ? Loc.T("thispc") : p;
+    }
+
+    /// <summary>A plain click on the path bar copies the whole path (a drag-selection is left alone for manual copy).</summary>
+    private void OnPathBarClick(object? s, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || _pathBar.SelectionLength > 0) return;
+        var p = _active?.FullPathInfo ?? "";
+        if (p.Length == 0) return; // "This PC" is not a path
+        try { Clipboard.SetText(p); }
+        catch (System.Runtime.InteropServices.ExternalException) { return; } // clipboard busy in another app
+        ShowToast(Loc.T("path.copied"));
+    }
+
+    // ---------------------------------------------------------------- toast (short notice above the path bar)
+    private readonly Label _toast = new()
+    {
+        AutoSize = true, Visible = false, BorderStyle = BorderStyle.FixedSingle, Padding = new Padding(10, 5, 10, 5),
+        BackColor = SystemColors.Info, ForeColor = SystemColors.InfoText, UseMnemonic = false,
+    };
+    private readonly System.Windows.Forms.Timer _toastTimer = new() { Interval = 1500 };
+
+    private void ShowToast(string text)
+    {
+        _toast.Text = text;
+        _toast.Size = _toast.PreferredSize;
+        _toast.Location = new Point((ClientSize.Width - _toast.Width) / 2, _pathBar.Top - _toast.Height - 8);
+        _toast.Visible = true;
+        _toast.BringToFront();
+        _toastTimer.Stop();
+        _toastTimer.Start();
     }
 
     public MainForm()
@@ -74,6 +106,10 @@ internal sealed class MainForm : Form
         Controls.Add(_pathBar); // added after favs so it spans the full window width
         Controls.Add(tools);
         Controls.Add(BuildMenu()); // added last = docked at the very top
+        Controls.Add(_toast);      // not docked: floats over the panes while visible
+        _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toast.Visible = false; };
+        _toast.Click += (_, _) => { _toastTimer.Stop(); _toast.Visible = false; };
+        _pathBar.MouseClick += OnPathBarClick;
         Loc.Changed += ApplyLanguage;
         ApplyLanguage();
 
@@ -437,6 +473,7 @@ internal sealed class MainForm : Form
         foreach (var (item, key) in _localized) { item.Text = Loc.T(key); item.ToolTipText = Loc.T(key); }
         foreach (var (code, mi) in _langItems) mi.Checked = code == Loc.Setting;
         foreach (var (code, mi) in _colourItems) mi.Checked = code == ThemeSetting;
+        _pathTip.SetToolTip(_pathBar, Loc.T("path.copytip"));
         UpdatePathBar();
     }
 
