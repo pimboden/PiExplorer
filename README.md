@@ -15,6 +15,8 @@ if it is missing, the app tells you and offers the download.
 ## Features
 
 - **Multiple panes** side by side; drag a pane's grip to reorder, duplicate a pane, close it.
+- **Pane names** (optional): double-click a pane's grip (or right-click it, or use the list's context menu)
+  to give the pane a name. The name is shown above the path bar and is kept in the session and in profiles.
 - **Copy / move between panes** (F5 / F6) – files go to the pane you used before, else the neighbour.
 - **Favorites / navigation panel** on the left with pinned folders, drives and libraries.
 - **Profiles** (menu *Profiles*): save the currently open panes and their folders under a name,
