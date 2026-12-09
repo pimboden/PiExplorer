@@ -16,6 +16,9 @@ internal sealed class FilePane : UserControl
     public event Action? FilesChanged;
     public event Action<FilePane, FilePane>? PaneDropped;   // (dragged pane, pane it was dropped on)
     public event Action<FilePane>? NameRequested;           // user wants to (re)name this pane
+    public event Action<FilePane, bool>? CloseOthersRequested; // (pane to keep, only those to its right)
+    /// <summary>Set by the host: this pane's (index, total pane count), used to enable the close items.</summary>
+    public Func<FilePane, (int Index, int Count)>? PanePosition;
 
     private const string PaneFormat = "PiExplorer.Pane";
     private static FilePane? _dragging;
@@ -53,7 +56,7 @@ internal sealed class FilePane : UserControl
         Padding = new Padding(6, 0, 0, 0), Visible = false, UseMnemonic = false,
     };
     private readonly ContextMenuStrip _nameMenu = new();
-    private readonly ToolStripMenuItem _nameItem = new(), _unnameItem = new();
+    private readonly ToolStripMenuItem _nameItem = new(), _unnameItem = new(), _closeRightItem = new(), _closeOthersItem = new();
     private string _paneName = "";
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -121,8 +124,16 @@ internal sealed class FilePane : UserControl
         _title.Font = new Font(Font, FontStyle.Bold);
         _nameItem.Click += (_, _) => NameRequested?.Invoke(this);
         _unnameItem.Click += (_, _) => PaneName = "";
-        _nameMenu.Items.AddRange(new ToolStripItem[] { _nameItem, _unnameItem });
-        _nameMenu.Opening += (_, _) => _unnameItem.Visible = _paneName.Length > 0;
+        _closeRightItem.Click += (_, _) => CloseOthersRequested?.Invoke(this, true);
+        _closeOthersItem.Click += (_, _) => CloseOthersRequested?.Invoke(this, false);
+        _nameMenu.Items.AddRange(new ToolStripItem[] { _nameItem, _unnameItem, new ToolStripSeparator(), _closeRightItem, _closeOthersItem });
+        _nameMenu.Opening += (_, _) =>
+        {
+            _unnameItem.Visible = _paneName.Length > 0;
+            var (index, count) = PanePosition?.Invoke(this) ?? (0, 1);
+            _closeRightItem.Enabled = index < count - 1;
+            _closeOthersItem.Enabled = count > 1;
+        };
         _grip.ContextMenuStrip = _title.ContextMenuStrip = _nameMenu;
         _grip.DoubleClick += (_, _) => NameRequested?.Invoke(this);
         _title.DoubleClick += (_, _) => NameRequested?.Invoke(this);
@@ -229,6 +240,8 @@ internal sealed class FilePane : UserControl
         _gripTip.SetToolTip(_grip, Loc.T("pane.grip"));
         _nameItem.Text = Loc.T("pane.name");
         _unnameItem.Text = Loc.T("pane.unname");
+        _closeRightItem.Text = Loc.T("pane.closeright");
+        _closeOthersItem.Text = Loc.T("pane.closeothers");
         _list.Columns[0].Text = Loc.T("col.name");
         _list.Columns[1].Text = Loc.T("col.size");
         _list.Columns[2].Text = Loc.T("col.modified");
@@ -458,7 +471,71 @@ internal sealed class FilePane : UserControl
             case Keys.F2: _list.SelectedItems.Cast<ListViewItem>().FirstOrDefault()?.BeginEdit(); e.Handled = true; break;
             case Keys.A when e.Control: foreach (ListViewItem i in _list.Items) i.Selected = true; e.Handled = true; break;
             case Keys.L when e.Control: _path.Focus(); e.Handled = true; break;
+            case Keys.C when e.Control: CopyToClipboard(false); e.Handled = e.SuppressKeyPress = true; break;
+            case Keys.X when e.Control: CopyToClipboard(true); e.Handled = e.SuppressKeyPress = true; break;
+            case Keys.V when e.Control: PasteFromClipboard(); e.Handled = e.SuppressKeyPress = true; break;
         }
+    }
+
+    // ---------------------------------------------------------------- clipboard (Explorer-compatible)
+
+    private const string DropEffectFormat = "Preferred DropEffect";
+    private const int DropEffectCopy = 1, DropEffectMove = 2;
+
+    /// <summary>Puts the selection on the clipboard as a file list, so Explorer can paste it too.</summary>
+    public void CopyToClipboard(bool cut)
+    {
+        var paths = SelectedPaths;
+        if (paths.Count == 0) return;
+        var files = new System.Collections.Specialized.StringCollection();
+        files.AddRange(paths.ToArray());
+        var data = new DataObject();
+        data.SetFileDropList(files);
+        data.SetData(DropEffectFormat, new MemoryStream(BitConverter.GetBytes(cut ? DropEffectMove : DropEffectCopy)));
+        try { Clipboard.SetDataObject(data, true); }
+        catch (System.Runtime.InteropServices.ExternalException) { /* clipboard busy */ }
+    }
+
+    private static bool ClipboardHasFiles()
+    {
+        try { return Clipboard.ContainsFileDropList(); }
+        catch (System.Runtime.InteropServices.ExternalException) { return false; }
+    }
+
+    /// <summary>Pastes files from the clipboard (ours or Explorer's) into the current folder.</summary>
+    public void PasteFromClipboard()
+    {
+        if (CurrentPath.Length == 0) return;
+        string[] src;
+        bool move;
+        try
+        {
+            var data = Clipboard.GetDataObject();
+            if (data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
+            src = files;
+            move = data.GetData(DropEffectFormat) is MemoryStream ms && ms.Length >= 4
+                && (new BinaryReader(ms).ReadInt32() & DropEffectMove) != 0;
+        }
+        catch (System.Runtime.InteropServices.ExternalException) { return; }
+
+        var dest = CurrentPath;
+        // never into itself / a subfolder of itself; moving into the folder it is already in is a no-op
+        var valid = src.Where(p => !SamePath(p, dest) && !IsInside(dest, p)
+                                   && !(move && SamePath(Path.GetDirectoryName(p), dest))).ToList();
+        if (valid.Count == 0) return;
+        var hwnd = FindForm()?.Handle ?? Handle;
+        if (move)
+        {
+            if (ShellOps.Move(valid, dest, hwnd))
+                try { Clipboard.Clear(); } catch (System.Runtime.InteropServices.ExternalException) { }
+        }
+        else
+        {
+            // pasting next to the original gives "name - Copy" like Explorer, elsewhere conflicts prompt
+            var sameFolder = valid.Any(p => SamePath(Path.GetDirectoryName(p), dest));
+            ShellOps.Copy(valid, dest, hwnd, sameFolder);
+        }
+        FilesChanged?.Invoke();
     }
 
     private void OnAfterLabelEdit(object? s, LabelEditEventArgs e)
@@ -490,11 +567,21 @@ internal sealed class FilePane : UserControl
             if (_list.SelectedItems.Count == 1 && _list.SelectedItems[0].Tag is Entry { IsDir: true } d)
                 m.Items.Add(Loc.T("ctx.opennew"), null, (_, _) => OpenInNewPane?.Invoke(this, d.FullPath));
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(Loc.T("ctx.clipcut"), null, (_, _) => CopyToClipboard(true));
+            m.Items.Add(Loc.T("ctx.clipcopy"), null, (_, _) => CopyToClipboard(false));
+            if (CurrentPath.Length > 0 && ClipboardHasFiles())
+                m.Items.Add(Loc.T("ctx.paste"), null, (_, _) => PasteFromClipboard());
+            m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Loc.T("ctx.copy"), null, (_, _) => CopyToOther?.Invoke(this));
             m.Items.Add(Loc.T("ctx.move"), null, (_, _) => MoveToOther?.Invoke(this));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Loc.T("ctx.rename"), null, (_, _) => _list.SelectedItems[0].BeginEdit());
             m.Items.Add(Loc.T("ctx.delete"), null, (_, _) => DeleteSelected());
+            m.Items.Add(new ToolStripSeparator());
+        }
+        else if (CurrentPath.Length > 0 && ClipboardHasFiles())
+        {
+            m.Items.Add(Loc.T("ctx.paste"), null, (_, _) => PasteFromClipboard());
             m.Items.Add(new ToolStripSeparator());
         }
         m.Items.Add(Loc.T("ctx.newfolder"), null, (_, _) => CreateFolder());

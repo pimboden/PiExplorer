@@ -569,6 +569,8 @@ internal sealed class MainForm : Form
         p.FilesChanged += RefreshAll;
         p.PaneDropped += MovePane;
         p.NameRequested += RenamePane;
+        p.CloseOthersRequested += ClosePanes;
+        p.PanePosition = x => (_panes.IndexOf(x), _panes.Count);
         p.StatusChanged += src => { if (src == _active) { UpdatePathBar(); SchedulePreview(); } };
         p.Navigate(path);
 
@@ -618,6 +620,26 @@ internal sealed class MainForm : Form
         p.Dispose();
         Rebuild();
         if (wasActive) { var n = _panes[Math.Min(idx, _panes.Count - 1)]; SetActive(n); n.FocusList(); }
+        else UpdateMarkers();
+    }
+
+    /// <summary>Closes every pane except <paramref name="keep"/> (or only those to its right).</summary>
+    private void ClosePanes(FilePane keep, bool rightOnly)
+    {
+        var idx = _panes.IndexOf(keep);
+        if (idx < 0) return;
+        var doomed = _panes.Where((x, i) => x != keep && (!rightOnly || i > idx)).ToList();
+        if (doomed.Count == 0) return;
+        foreach (var d in doomed)
+        {
+            _panes.Remove(d);
+            if (_previous == d) _previous = null;
+            if (_active == d) _active = null;
+            _host.Controls.Remove(d);
+            d.Dispose();
+        }
+        Rebuild();
+        if (_active == null) { SetActive(keep); keep.FocusList(); }
         else UpdateMarkers();
     }
 

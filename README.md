@@ -15,9 +15,13 @@ if it is missing, the app tells you and offers the download.
 ## Features
 
 - **Multiple panes** side by side; drag a pane's grip to reorder, duplicate a pane, close it.
+  Right-click a pane's grip or title for *Close all panes to the right* and *Close all but this pane*.
 - **Pane names** (optional): double-click a pane's grip (or right-click it, or use the list's context menu)
   to give the pane a name. The name is shown above the path bar and is kept in the session and in profiles.
 - **Copy / move between panes** (F5 / F6) – files go to the pane you used before, else the neighbour.
+- **Clipboard like Windows Explorer**: Ctrl+C / Ctrl+X / Ctrl+V (also in the list's context menu) copy,
+  cut and paste the selected files and folders. It works both ways with Explorer. Pasting into the same
+  folder creates `name - Copy`, `name - Copy (2)`, …; elsewhere, name conflicts show the usual Windows prompt.
 - **Favorites / navigation panel** on the left with pinned folders, drives and libraries.
 - **Profiles** (menu *Profiles*): save the currently open panes and their folders under a name,
   load them later, update a profile with the current panes, or delete it.
@@ -42,6 +46,8 @@ if it is missing, the app tells you and offers the download.
 | Ctrl+T / Ctrl+W | New pane / close pane |
 | Ctrl+Tab | Switch pane |
 | F5 / F6 | Copy / move to the other pane |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste files (clipboard, Explorer-compatible) |
+| Ctrl+A | Select all |
 | F7 | New folder |
 | F2 / Del | Rename / delete |
 | Alt+Left / Backspace | Back / up one folder |

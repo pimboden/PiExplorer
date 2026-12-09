@@ -39,7 +39,7 @@ internal static class TerminalLauncher
 internal static class ShellOps
 {
     private const uint FoMove = 1, FoCopy = 2, FoDelete = 3;
-    private const ushort FofAllowundo = 0x40, FofNoconfirmmkdir = 0x200;
+    private const ushort FofRenameoncollision = 0x8, FofAllowundo = 0x40, FofNoconfirmmkdir = 0x200;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct Shfileopstruct
@@ -70,8 +70,9 @@ internal static class ShellOps
         return SHFileOperationW(ref op) == 0 && op.fAnyOperationsAborted == 0;
     }
 
-    public static bool Copy(IEnumerable<string> src, string destDir, IntPtr hwnd) =>
-        Run(FoCopy, src, destDir, FofAllowundo | FofNoconfirmmkdir, hwnd);
+    /// <param name="renameOnCollision">Like Explorer pasting into the same folder: "name - Copy" instead of a conflict prompt.</param>
+    public static bool Copy(IEnumerable<string> src, string destDir, IntPtr hwnd, bool renameOnCollision = false) =>
+        Run(FoCopy, src, destDir, (ushort)(FofAllowundo | FofNoconfirmmkdir | (renameOnCollision ? FofRenameoncollision : 0)), hwnd);
 
     public static bool Move(IEnumerable<string> src, string destDir, IntPtr hwnd) =>
         Run(FoMove, src, destDir, FofAllowundo | FofNoconfirmmkdir, hwnd);
