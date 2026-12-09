@@ -16,6 +16,9 @@ internal sealed class FilePane : UserControl
     public event Action? FilesChanged;
     public event Action<FilePane, FilePane>? PaneDropped;   // (dragged pane, pane it was dropped on)
     public event Action<FilePane>? NameRequested;           // user wants to (re)name this pane
+    public event Action<FilePane, bool>? CloseOthersRequested; // (pane to keep, only those to its right)
+    /// <summary>Set by the host: this pane's (index, total pane count), used to enable the close items.</summary>
+    public Func<FilePane, (int Index, int Count)>? PanePosition;
 
     private const string PaneFormat = "PiExplorer.Pane";
     private static FilePane? _dragging;
@@ -53,7 +56,7 @@ internal sealed class FilePane : UserControl
         Padding = new Padding(6, 0, 0, 0), Visible = false, UseMnemonic = false,
     };
     private readonly ContextMenuStrip _nameMenu = new();
-    private readonly ToolStripMenuItem _nameItem = new(), _unnameItem = new();
+    private readonly ToolStripMenuItem _nameItem = new(), _unnameItem = new(), _closeRightItem = new(), _closeOthersItem = new();
     private string _paneName = "";
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -121,8 +124,16 @@ internal sealed class FilePane : UserControl
         _title.Font = new Font(Font, FontStyle.Bold);
         _nameItem.Click += (_, _) => NameRequested?.Invoke(this);
         _unnameItem.Click += (_, _) => PaneName = "";
-        _nameMenu.Items.AddRange(new ToolStripItem[] { _nameItem, _unnameItem });
-        _nameMenu.Opening += (_, _) => _unnameItem.Visible = _paneName.Length > 0;
+        _closeRightItem.Click += (_, _) => CloseOthersRequested?.Invoke(this, true);
+        _closeOthersItem.Click += (_, _) => CloseOthersRequested?.Invoke(this, false);
+        _nameMenu.Items.AddRange(new ToolStripItem[] { _nameItem, _unnameItem, new ToolStripSeparator(), _closeRightItem, _closeOthersItem });
+        _nameMenu.Opening += (_, _) =>
+        {
+            _unnameItem.Visible = _paneName.Length > 0;
+            var (index, count) = PanePosition?.Invoke(this) ?? (0, 1);
+            _closeRightItem.Enabled = index < count - 1;
+            _closeOthersItem.Enabled = count > 1;
+        };
         _grip.ContextMenuStrip = _title.ContextMenuStrip = _nameMenu;
         _grip.DoubleClick += (_, _) => NameRequested?.Invoke(this);
         _title.DoubleClick += (_, _) => NameRequested?.Invoke(this);
@@ -229,6 +240,8 @@ internal sealed class FilePane : UserControl
         _gripTip.SetToolTip(_grip, Loc.T("pane.grip"));
         _nameItem.Text = Loc.T("pane.name");
         _unnameItem.Text = Loc.T("pane.unname");
+        _closeRightItem.Text = Loc.T("pane.closeright");
+        _closeOthersItem.Text = Loc.T("pane.closeothers");
         _list.Columns[0].Text = Loc.T("col.name");
         _list.Columns[1].Text = Loc.T("col.size");
         _list.Columns[2].Text = Loc.T("col.modified");

@@ -106,6 +106,8 @@ internal static class Loc
         ["pane.grip"] = new[] { "Drag to move this pane to another position\nDouble-click to name it", "Ziehen, um diesen Bereich zu verschieben\nDoppelklicken, um ihn zu benennen", "Arrastre para mover este panel a otra posición\nDoble clic para ponerle nombre" },
         ["pane.name"] = new[] { "Name this pane…", "Bereich benennen…", "Poner nombre al panel…" },
         ["pane.unname"] = new[] { "Remove pane name", "Bereichsnamen entfernen", "Quitar nombre del panel" },
+        ["pane.closeright"] = new[] { "Close all panes to the right", "Alle Bereiche rechts schließen", "Cerrar todos los paneles a la derecha" },
+        ["pane.closeothers"] = new[] { "Close all but this pane", "Alle anderen Bereiche schließen", "Cerrar todos menos este panel" },
         ["pane.nametitle"] = new[] { "Pane name", "Bereichsname", "Nombre del panel" },
         ["pane.namelabel"] = new[] { "Name (leave empty for none):", "Name (leer lassen für keinen):", "Nombre (dejar vacío para ninguno):" },
         ["col.name"] = new[] { "Name", "Name", "Nombre" },
