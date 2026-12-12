@@ -86,6 +86,7 @@ internal static class Loc
         ["tb.preview"] = new[] { "Preview pane", "Vorschaubereich", "Panel de vista previa" },
         ["msg.nopreview"] = new[] { "No preview available", "Keine Vorschau verfügbar", "Vista previa no disponible" },
         ["tb.foldersnew"] = new[] { "Folders open in new pane", "Ordner in neuem Bereich öffnen", "Abrir carpetas en un panel nuevo" },
+        ["tb.equalwidths"] = new[] { "Equal pane widths", "Gleiche Bereichsbreiten", "Igualar ancho de paneles" },
         ["tb.hidden"] = new[] { "Show hidden", "Versteckte anzeigen", "Mostrar ocultos" },
 
         // messages

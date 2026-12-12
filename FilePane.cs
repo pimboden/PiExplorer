@@ -72,6 +72,20 @@ internal sealed class FilePane : UserControl
         }
     }
 
+    /// <summary>Relative width of this pane among its siblings (only the ratio between panes matters).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public float Weight { get; set; } = 1f;
+
+    /// <summary>Narrowest width (px) at which the toolbar buttons still fit next to a usable path box.</summary>
+    public int MinimumPaneWidth
+    {
+        get
+        {
+            var buttons = _bar.Controls.Cast<Control>().Where(c => c != _path).Sum(c => c.Width + c.Margin.Horizontal);
+            return Math.Max(MinimumSize.Width, buttons + _bar.Padding.Horizontal + Padding.Horizontal + LogicalToDeviceUnits(80));
+        }
+    }
+
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool IsActive { get => _active; set { _active = value; UpdateColors(); } }
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]

@@ -16,6 +16,10 @@ if it is missing, the app tells you and offers the download.
 
 - **Multiple panes** side by side; drag a pane's grip to reorder, duplicate a pane, close it.
   Right-click a pane's grip or title for *Close all panes to the right* and *Close all but this pane*.
+- **Resizable panes**: drag the bar between two panes to widen one of them; all other panes shrink
+  in proportion to their width. Double-click a bar, or click *Equal pane widths* at the right end of
+  the toolbar (shown only while the widths differ), to make all panes equally wide. Widths are kept
+  in the session and in profiles.
 - **Pane names** (optional): double-click a pane's grip (or right-click it, or use the list's context menu)
   to give the pane a name. The name is shown above the path bar and is kept in the session and in profiles.
 - **Copy / move between panes** (F5 / F6) – files go to the pane you used before, else the neighbour.

@@ -86,6 +86,11 @@ internal sealed class MainForm : Form
         tools.Items.Add(Toggle(Glyphs.Preview, "tb.preview", _previewOn, v => { _previewOn = v; ApplyPreviewVisibility(); }));
         tools.Items.Add(Toggle(Glyphs.NewWindow, "tb.foldersnew", AppOptions.FoldersOpenInNewPane, v => AppOptions.FoldersOpenInNewPane = v));
         tools.Items.Add(Toggle(Glyphs.Hidden, "tb.hidden", AppOptions.ShowHidden, v => { AppOptions.ShowHidden = v; foreach (var p in _panes) p.Refresh(); }));
+        // right-aligned so showing/hiding it never shifts the other buttons
+        _equalBtn = Btn(Glyphs.MakeColumnsBitmap(Color.SlateGray), "tb.equalwidths", EqualizeWidths);
+        _equalBtn.Alignment = ToolStripItemAlignment.Right;
+        _equalBtn.Visible = false;
+        tools.Items.Add(_equalBtn);
 
         var favs = new FavoritesPanel { Dock = DockStyle.Left, Width = 240 };
         favs.FavoriteChosen += path => { if (_active != null) { _active.Navigate(path); _active.FocusList(); } };
@@ -113,7 +118,7 @@ internal sealed class MainForm : Form
         Loc.Changed += ApplyLanguage;
         ApplyLanguage();
 
-        AddPanes(session?.Panes ?? new(), session?.PaneNames);
+        AddPanes(session?.Panes ?? new(), session?.PaneNames, session?.PaneWidths);
         if (_panes.Count == 0)
         {
             AddPane(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), null);
@@ -172,9 +177,11 @@ internal sealed class MainForm : Form
     }
 #pragma warning restore WFO5001
 
-    private ToolStripButton Btn(string glyph, Color color, string key, Action a)
+    private ToolStripButton Btn(string glyph, Color color, string key, Action a) => Btn(Glyphs.MakeBitmap(glyph, color), key, a);
+
+    private ToolStripButton Btn(Image image, string key, Action a)
     {
-        var b = new ToolStripButton(Loc.T(key), Glyphs.MakeBitmap(glyph, color)) { DisplayStyle = ToolStripItemDisplayStyle.ImageAndText };
+        var b = new ToolStripButton(Loc.T(key), image) { DisplayStyle = ToolStripItemDisplayStyle.ImageAndText };
         b.Click += (_, _) => a();
         _localized.Add((b, key));
         return b;
@@ -323,6 +330,8 @@ internal sealed class MainForm : Form
         public List<string> Panes { get; set; } = new();
         /// <summary>Optional pane names, parallel to <see cref="Panes"/> ("" = unnamed). Absent in older files.</summary>
         public List<string>? Names { get; set; }
+        /// <summary>Optional pane width ratios, parallel to <see cref="Panes"/>. Absent in older files.</summary>
+        public List<float>? Widths { get; set; }
         public int Active { get; set; }
     }
 
@@ -414,6 +423,7 @@ internal sealed class MainForm : Form
     {
         Panes = _panes.Select(p => p.CurrentPath).ToList(),
         Names = CurrentPaneNames(),
+        Widths = CurrentWeights(),
         Active = _active == null ? 0 : Math.Max(0, _panes.IndexOf(_active)),
     };
 
@@ -444,7 +454,7 @@ internal sealed class MainForm : Form
         _panes.Clear();
         _active = _previous = null;
         foreach (var p in old) { _host.Controls.Remove(p); p.Dispose(); }
-        AddPanes(prof.Panes, prof.Names);
+        AddPanes(prof.Panes, prof.Names, prof.Widths);
         var target = _panes[Math.Clamp(prof.Active, 0, _panes.Count - 1)];
         SetActive(target);
         target.FocusList();
@@ -483,6 +493,7 @@ internal sealed class MainForm : Form
     {
         public List<string> Panes { get; set; } = new();
         public List<string>? PaneNames { get; set; }
+        public List<float>? PaneWidths { get; set; }
         public int Active { get; set; }
         public bool FoldersOpenInNewPane { get; set; } = true;
         public bool ShowHidden { get; set; }
@@ -516,6 +527,7 @@ internal sealed class MainForm : Form
             {
                 Panes = _panes.Select(p => p.CurrentPath).ToList(),
                 PaneNames = CurrentPaneNames(),
+                PaneWidths = CurrentWeights(),
                 Active = _active == null ? 0 : Math.Max(0, _panes.IndexOf(_active)),
                 FoldersOpenInNewPane = AppOptions.FoldersOpenInNewPane,
                 ShowHidden = AppOptions.ShowHidden,
@@ -560,7 +572,9 @@ internal sealed class MainForm : Form
 
     private FilePane AddPane(string path, FilePane? after)
     {
-        var p = new FilePane { Dock = DockStyle.Fill, Margin = new Padding(2) };
+        // no side margin: the splitter column between panes is the gap
+        var p = new FilePane { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2) };
+        if (_panes.Count > 0) p.Weight = _panes.Average(x => x.Weight); // takes an equal share; the others shrink in ratio
         p.OpenInNewPane += (src, dir) => AddPane(dir, src).FocusList();
         p.CloseRequested += ClosePane;
         p.Activated += SetActive;
@@ -581,11 +595,16 @@ internal sealed class MainForm : Form
         return p;
     }
 
-    /// <summary>Restores saved panes in order; names (optional, may be shorter or missing) are matched by position.</summary>
-    private void AddPanes(List<string> paths, List<string>? names)
+    /// <summary>Restores saved panes in order; names and width ratios (optional, may be shorter or missing) are matched by position.</summary>
+    private void AddPanes(List<string> paths, List<string>? names, List<float>? weights)
     {
         for (var i = 0; i < paths.Count; i++)
-            AddPane(NearestExisting(paths[i]), null).PaneName = names?.ElementAtOrDefault(i) ?? "";
+        {
+            var p = AddPane(NearestExisting(paths[i]), null);
+            p.PaneName = names?.ElementAtOrDefault(i) ?? "";
+            if (weights?.Count == paths.Count && weights[i] > 0) p.Weight = weights[i];
+        }
+        ApplyWeights();
     }
 
     private void RenamePane(FilePane p)
@@ -643,20 +662,188 @@ internal sealed class MainForm : Form
         else UpdateMarkers();
     }
 
+    /// <summary>Lays the panes out left to right as columns [pane, splitter, pane, splitter, ..., pane].</summary>
     private void Rebuild()
     {
         _host.SuspendLayout();
         _host.Controls.Clear();
+        foreach (var s in _splitters) s.Dispose();
+        _splitters.Clear();
         _host.ColumnStyles.Clear();
         _host.RowStyles.Clear();
         _host.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _host.ColumnCount = _panes.Count;
+        _host.ColumnCount = Math.Max(1, _panes.Count * 2 - 1);
+        var sum = _panes.Sum(p => p.Weight);
         for (var i = 0; i < _panes.Count; i++)
         {
-            _host.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / _panes.Count));
-            _host.Controls.Add(_panes[i], i, 0);
+            if (i > 0)
+            {
+                var s = new PaneSplitter { Index = i - 1 };
+                s.MouseDown += OnSplitterDown;
+                s.MouseMove += OnSplitterMove;
+                s.MouseUp += (_, _) => _dragStart = null;
+                s.MouseCaptureChanged += (_, _) => _dragStart = null;
+                _splitters.Add(s);
+                _host.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, SplitterWidth));
+                _host.Controls.Add(s, i * 2 - 1, 0);
+            }
+            _host.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f * _panes[i].Weight / sum));
+            _host.Controls.Add(_panes[i], i * 2, 0);
         }
+        // a pane that cannot get as narrow as its column overflows to the right: keep the bars on top so they stay grabbable
+        foreach (var s in _splitters) s.BringToFront();
         _host.ResumeLayout(true);
+        UpdateEqualButton();
+    }
+
+    // ---------------------------------------------------------------- pane widths (drag the bar between two panes)
+
+    private const int SplitterWidth = 6;
+    private readonly List<PaneSplitter> _splitters = new();
+    private float[]? _dragStart; // pane widths (px) when the drag began
+    private float[] _dragMin = Array.Empty<float>(); // narrowest each pane may get (px)
+    private int _dragX;
+    private ToolStripButton? _equalBtn; // "equal pane widths": only shown while the widths differ
+
+    /// <summary>Thin draggable bar between <c>_panes[Index]</c> and <c>_panes[Index + 1]</c>.</summary>
+    private sealed class PaneSplitter : Control
+    {
+        public int Index;
+        private bool _hot;
+
+        public PaneSplitter()
+        {
+            Dock = DockStyle.Fill;
+            Margin = Padding.Empty;
+            Cursor = Cursors.VSplit;
+            TabStop = false;
+            SetStyle(ControlStyles.Selectable, false);
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hot = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hot = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { Invalidate(); base.OnMouseCaptureChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            if (!_hot && !Capture) return;
+            using var b = new SolidBrush(SystemColors.Highlight);
+            e.Graphics.FillRectangle(b, (Width - 2) / 2, 0, 2, Height);
+        }
+    }
+
+    private float[] PaneWidths()
+    {
+        var cols = _host.GetColumnWidths();
+        return _panes.Select((_, i) => (float)cols[i * 2]).ToArray();
+    }
+
+    private void OnSplitterDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        if (e.Clicks == 2) // double-click: give all panes the same width
+        {
+            _dragStart = null;
+            EqualizeWidths();
+            return;
+        }
+        _dragStart = PaneWidths();
+        _dragMin = _panes.Select(p => (float)p.MinimumPaneWidth).ToArray();
+        _dragX = Cursor.Position.X;
+    }
+
+    private void OnSplitterMove(object? sender, MouseEventArgs e)
+    {
+        if (_dragStart == null || sender is not PaneSplitter s || e.Button != MouseButtons.Left) return;
+        var w = RatioResize(_dragStart, _dragMin, s.Index, Cursor.Position.X - _dragX);
+        for (var i = 0; i < _panes.Count; i++) _panes[i].Weight = w[i];
+        ApplyWeights();
+    }
+
+    /// <summary>Pushes the panes' weights into the column styles without rebuilding the controls.</summary>
+    private void ApplyWeights()
+    {
+        var sum = _panes.Sum(p => p.Weight);
+        if (sum <= 0 || _host.ColumnStyles.Count != _panes.Count * 2 - 1) return;
+        _host.SuspendLayout();
+        for (var i = 0; i < _panes.Count; i++) _host.ColumnStyles[i * 2].Width = 100f * _panes[i].Weight / sum;
+        _host.ResumeLayout(true);
+        UpdateEqualButton();
+    }
+
+    private void EqualizeWidths()
+    {
+        foreach (var p in _panes) p.Weight = 1f;
+        ApplyWeights();
+    }
+
+    /// <summary>True when every pane has the same share of the space (within half a percentage point).</summary>
+    private bool WidthsEqual()
+    {
+        var sum = _panes.Sum(p => p.Weight);
+        return sum <= 0 || _panes.All(p => Math.Abs(p.Weight / sum - 1f / _panes.Count) < 0.005f);
+    }
+
+    private void UpdateEqualButton()
+    {
+        if (_equalBtn != null) _equalBtn.Visible = _panes.Count > 1 && !WidthsEqual();
+    }
+
+    /// <summary>
+    /// Moves the bar after pane <paramref name="edge"/> by <paramref name="dx"/> pixels. Dragging right widens the pane on
+    /// the left of the bar, dragging left widens the pane on its right; the space comes from <b>all</b> other panes, each
+    /// giving up width in proportion to its own width (none below its <paramref name="min"/>). The grow amount is chosen
+    /// so the bar stays under the mouse.
+    /// </summary>
+    private static float[] RatioResize(float[] start, float[] min, int edge, int dx)
+    {
+        if (dx == 0) return (float[])start.Clone();
+        var grow = dx > 0 ? edge : edge + 1;
+        var startEdge = start.Take(edge + 1).Sum();
+        var target = startEdge + dx;
+        var max = Enumerable.Range(0, start.Length).Where(j => j != grow).Sum(j => Math.Max(0f, start[j] - min[j]));
+
+        // the bar position is monotonic in the grow amount: binary-search the amount that puts it at the mouse
+        float lo = 0, hi = max;
+        for (var k = 0; k < 40 && hi - lo > 0.25f; k++)
+        {
+            var mid = (lo + hi) / 2;
+            var pos = Distribute(start, min, grow, mid).Take(edge + 1).Sum();
+            if (dx > 0 ? pos < target : pos > target) lo = mid; else hi = mid;
+        }
+        return Distribute(start, min, grow, (lo + hi) / 2);
+    }
+
+    /// <summary>Widens pane <paramref name="grow"/> by <paramref name="amount"/>, taking it from the others in proportion to their width.</summary>
+    private static float[] Distribute(float[] start, float[] min, int grow, float amount)
+    {
+        var w = (float[])start.Clone();
+        var givers = Enumerable.Range(0, w.Length).Where(j => j != grow && w[j] > min[j]).ToList();
+        var left = amount;
+        while (left > 0.01f && givers.Count > 0)
+        {
+            var sum = givers.Sum(j => w[j]);
+            // a pane that would drop below the minimum gives only what it can; the rest is shared again by the others
+            var capped = givers.Where(j => w[j] - left * w[j] / sum < min[j]).ToList();
+            if (capped.Count == 0)
+            {
+                foreach (var j in givers) w[j] -= left * w[j] / sum;
+                left = 0;
+                break;
+            }
+            foreach (var j in capped) { left -= w[j] - min[j]; w[j] = min[j]; givers.Remove(j); }
+        }
+        w[grow] += amount - Math.Max(0, left);
+        return w;
+    }
+
+    /// <summary>Current width ratios (sum 1), for the session and profiles.</summary>
+    private List<float> CurrentWeights()
+    {
+        var sum = _panes.Sum(p => p.Weight);
+        return _panes.Select(p => (float)Math.Round(p.Weight / sum, 4)).ToList();
     }
 
     private void SetActive(FilePane p)
