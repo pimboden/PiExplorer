@@ -250,6 +250,17 @@ internal sealed class MainForm : Form
         _localized.Add((about, "menu.about"));
         about.Click += (_, _) => ShowAbout();
         settings.DropDownItems.Add(about);
+#if DEBUG
+        // debug builds only: open the About box with a chosen easter egg (π Day works on any date here)
+        var eggs = new ToolStripMenuItem("Easter eggs (debug)");
+        foreach (var egg in Enum.GetValues<AboutDialog.Egg>())
+        {
+            var mi = new ToolStripMenuItem(egg.ToString());
+            mi.Click += (_, _) => ShowAbout(egg);
+            eggs.DropDownItems.Add(mi);
+        }
+        settings.DropDownItems.Add(eggs);
+#endif
 
         var profiles = new ToolStripMenuItem();
         _localized.Add((profiles, "menu.profiles"));
@@ -264,26 +275,10 @@ internal sealed class MainForm : Form
 
     // ---------------------------------------------------------------- about
 
-    private void ShowAbout()
+    /// <param name="egg">Which easter egg to show; null = the normal choice (π Day on March 14, else random).</param>
+    private void ShowAbout(AboutDialog.Egg? egg = null)
     {
-        const string url = "https://github.com/pimboden/PiExplorer";
-        using var f = new Form
-        {
-            Text = Loc.T("menu.about").TrimEnd('…'), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
-            MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, ClientSize = new Size(440, 220), Icon = Icon,
-        };
-        var title = new Label { Text = "PiExplorer", Left = 16, Top = 14, Width = 408, Height = 30, Font = new Font(Font.FontFamily, 14f, FontStyle.Bold) };
-        var ver = new Label { Text = Loc.T("about.version", Updater.Current.ToString(3)), Left = 16, Top = 46, Width = 408, AutoSize = false };
-        var text = new Label { Text = Loc.T("about.text"), Left = 16, Top = 72, Width = 408, Height = 60, AutoSize = false };
-        var link = new LinkLabel { Text = url, Left = 16, Top = 136, Width = 408, AutoSize = false };
-        link.LinkClicked += (_, _) =>
-        {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
-        };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 349, Top = 172, Width = 75, Height = 30 };
-        f.Controls.AddRange(new Control[] { title, ver, text, link, ok });
-        f.AcceptButton = ok;
-        f.CancelButton = ok;
+        using var f = new AboutDialog(egg) { Icon = Icon };
         f.ShowDialog(this);
     }
 
