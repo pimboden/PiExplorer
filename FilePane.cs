@@ -488,6 +488,12 @@ internal sealed class FilePane : UserControl
             case Keys.C when e.Control: CopyToClipboard(false); e.Handled = e.SuppressKeyPress = true; break;
             case Keys.X when e.Control: CopyToClipboard(true); e.Handled = e.SuppressKeyPress = true; break;
             case Keys.V when e.Control: PasteFromClipboard(); e.Handled = e.SuppressKeyPress = true; break;
+            case Keys.Apps:
+            case Keys.F10 when e.Shift:
+                var focused = _list.FocusedItem is { Selected: true } f ? f : _list.SelectedItems.Cast<ListViewItem>().FirstOrDefault();
+                ShowContextMenu(focused != null ? new Point(focused.Bounds.Left + 8, focused.Bounds.Top + focused.Bounds.Height / 2) : new Point(8, 8));
+                e.Handled = e.SuppressKeyPress = true;
+                break;
         }
     }
 
@@ -573,36 +579,48 @@ internal sealed class FilePane : UserControl
     {
         var hit = _list.GetItemAt(at.X, at.Y);
         if (hit != null && !hit.Selected) { _list.SelectedItems.Clear(); hit.Selected = true; }
-        var m = new ContextMenuStrip();
-        if (_list.SelectedItems.Count > 0)
+        var entries = _list.SelectedItems.Cast<ListViewItem>().Select(i => (Entry)i.Tag!).ToList();
+
+        // our pane items on top; everything Explorer would show (Open with, Send to, extensions...) below
+        var own = new List<ShellContextMenu.Item?>();
+        var hide = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (entries.Count > 0)
         {
-            m.Items.Add(Loc.T("ctx.open"), null, (_, _) => OpenSelected(false));
-            m.Items.Add(Loc.T("ctx.openhere"), null, (_, _) => OpenSelected(true));
-            if (_list.SelectedItems.Count == 1 && _list.SelectedItems[0].Tag is Entry { IsDir: true } d)
-                m.Items.Add(Loc.T("ctx.opennew"), null, (_, _) => OpenInNewPane?.Invoke(this, d.FullPath));
-            m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(Loc.T("ctx.clipcut"), null, (_, _) => CopyToClipboard(true));
-            m.Items.Add(Loc.T("ctx.clipcopy"), null, (_, _) => CopyToClipboard(false));
-            if (CurrentPath.Length > 0 && ClipboardHasFiles())
-                m.Items.Add(Loc.T("ctx.paste"), null, (_, _) => PasteFromClipboard());
-            m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(Loc.T("ctx.copy"), null, (_, _) => CopyToOther?.Invoke(this));
-            m.Items.Add(Loc.T("ctx.move"), null, (_, _) => MoveToOther?.Invoke(this));
-            m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(Loc.T("ctx.rename"), null, (_, _) => _list.SelectedItems[0].BeginEdit());
-            m.Items.Add(Loc.T("ctx.delete"), null, (_, _) => DeleteSelected());
-            m.Items.Add(new ToolStripSeparator());
+            own.Add(new(Loc.T("ctx.open"), () => OpenSelected(false), IsDefault: true));
+            own.Add(new(Loc.T("ctx.openhere"), () => OpenSelected(true)));
+            if (entries is [{ IsDir: true } d])
+                own.Add(new(Loc.T("ctx.opennew"), () => OpenInNewPane?.Invoke(this, d.FullPath)));
+            own.Add(null);
+            var files = entries.Any(e => !e.IsDrive);
+            own.Add(new(Loc.T("ctx.copy"), () => CopyToOther?.Invoke(this), files));
+            own.Add(new(Loc.T("ctx.move"), () => MoveToOther?.Invoke(this), files));
+            hide.UnionWith(new[] { "open", "explore" }); // our "Open" does that, inside PiExplorer
         }
-        else if (CurrentPath.Length > 0 && ClipboardHasFiles())
+        else if (CurrentPath.Length > 0)
         {
-            m.Items.Add(Loc.T("ctx.paste"), null, (_, _) => PasteFromClipboard());
-            m.Items.Add(new ToolStripSeparator());
+            if (ClipboardHasFiles()) own.Add(new(Loc.T("ctx.paste"), PasteFromClipboard));
+            own.Add(new(Loc.T("ctx.newfolder"), CreateFolder));
+            own.Add(new(Loc.T("pane.refresh"), Refresh));
+            hide.Add("paste");
         }
-        m.Items.Add(Loc.T("ctx.newfolder"), null, (_, _) => CreateFolder());
-        m.Items.Add(Loc.T("pane.refresh"), null, (_, _) => Refresh());
-        m.Items.Add(new ToolStripSeparator());
-        m.Items.Add(Loc.T("pane.name"), null, (_, _) => NameRequested?.Invoke(this));
-        m.Show(_list, at);
+        own.Add(null);
+        own.Add(new(Loc.T("pane.name"), () => NameRequested?.Invoke(this)));
+
+        ShellContextMenu.Show(FindForm() ?? (IWin32Window)this, _list.PointToScreen(at),
+            entries.Select(e => e.FullPath).ToList(), CurrentPath, own, hide, verb =>
+            {
+                switch (verb.ToLowerInvariant())
+                {
+                    case "rename": // the shell can only rename inside its own view: use our inline edit
+                        if (_list.SelectedItems.Count > 0) _list.SelectedItems[0].BeginEdit();
+                        return true;
+                    case "delete":
+                        DeleteSelected();
+                        return true;
+                    default:
+                        return false;
+                }
+            });
     }
 
     // ---------------------------------------------------------------- drag & drop
