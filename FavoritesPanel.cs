@@ -67,7 +67,12 @@ internal sealed class FavoritesPanel : UserControl
         _tree.AllowDrop = true;
         _tree.HandleCreated += (_, _) => SetWindowTheme(_tree.Handle, "explorer", null);
 
-        _tree.BeforeExpand += (_, e) => FillChildren(e.Node!);
+        _tree.BeforeExpand += (_, e) =>
+        {
+            // an offline drive would block for the network timeout while listing its folders
+            if (e.Node!.Tag is string { Length: > 0 } p && Drives.IsKnownOffline(p)) { e.Cancel = true; return; }
+            FillChildren(e.Node!);
+        };
         _tree.NodeMouseClick += OnNodeClick;
         _tree.KeyDown += (_, e) =>
         {
@@ -230,13 +235,33 @@ internal sealed class FavoritesPanel : UserControl
         foreach (var (name, p) in libs)
             if (Directory.Exists(p)) node.Nodes.Add(Folder(name, p, true));
 
-        foreach (var d in DriveInfo.GetDrives())
+        // never ask a drive anything here (a disconnected network drive blocks for 20+ s): show what the last
+        // probe knew, then update each node when its background probe answers
+        foreach (var d in Drives.List())
         {
-            string label;
-            try { label = d.IsReady && d.VolumeLabel.Length > 0 ? d.VolumeLabel : d.DriveType == DriveType.Network ? Loc.T("drive.network") : Loc.T("drive.local"); }
-            catch { label = Loc.T("drive.generic"); }
-            node.Nodes.Add(Folder($"{label} ({d.Name.TrimEnd('\\')})", d.Name, true));
+            var n = new TreeNode { Tag = d.Name, ToolTipText = d.Name };
+            n.Nodes.Add(new TreeNode("…") { Name = Placeholder });
+            ApplyDrive(n, d, Drives.LastKnown(d.Name));
+            node.Nodes.Add(n);
+            _ = UpdateDriveAsync(n, d);
         }
+    }
+
+    private static void ApplyDrive(TreeNode n, DriveInfo d, DriveState? s)
+    {
+        n.Text = Drives.DisplayName(d, s);
+        n.ImageIndex = n.SelectedImageIndex = s is { Ready: true }
+            ? IconCache.Get(d.Name, true, true, true) : IconCache.DriveStock(d.DriveType, s != null);
+        n.ForeColor = s is { Ready: false } ? SystemColors.GrayText : Color.Empty;
+        n.ToolTipText = s is { Ready: false } ? $"{d.Name} – {Loc.T("drive.offline")}" : d.Name;
+    }
+
+    private async Task UpdateDriveAsync(TreeNode n, DriveInfo d)
+    {
+        DriveState s;
+        try { s = await Drives.ProbeAsync(d); } catch { return; }
+        if (IsDisposed || n.TreeView == null) return; // tree rebuilt (language change) or collapsed+refilled meanwhile
+        ApplyDrive(n, d, s);
     }
 
     // ---------------------------------------------------------------- interaction
@@ -248,6 +273,12 @@ internal sealed class FavoritesPanel : UserControl
 
         if (e.Button == MouseButtons.Left)
         {
+            if (path.Length > 0 && Drives.IsKnownOffline(path))
+            {
+                try { _ = Drives.ProbeAsync(new DriveInfo(path)); } catch { } // re-check: may be reconnected by the next click
+                MessageBox.Show(this, Loc.T("err.driveoffline", Path.GetPathRoot(path) ?? path), "PiExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (path.Length > 0 && !Directory.Exists(path))
             {
                 MessageBox.Show(this, Loc.T("err.nofolder", path), "PiExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
