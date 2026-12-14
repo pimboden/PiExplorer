@@ -311,6 +311,12 @@ internal sealed class FilePane : UserControl
                 path = Path.GetFullPath(path);
             }
             catch { return false; }
+            if (Drives.IsKnownOffline(path)) // Directory.Exists would block for the network timeout again
+            {
+                try { _ = Drives.ProbeAsync(new DriveInfo(path)); } catch { } // re-check in the background: may be reconnected by the next try
+                MessageBox.Show(this, Loc.T("err.driveoffline", Path.GetPathRoot(path) ?? path), "PiExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
             if (!Directory.Exists(path))
             {
                 MessageBox.Show(this, Loc.T("err.nofolder", path), "PiExplorer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -338,14 +344,17 @@ internal sealed class FilePane : UserControl
     private bool LoadDir(string path, string? selectName)
     {
         var entries = new List<Entry>();
+        var drives = new Dictionary<string, DriveInfo>(StringComparer.OrdinalIgnoreCase);
         try
         {
             if (path.Length == 0)
             {
-                foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady))
+                // never ask a drive anything here: a disconnected network drive blocks for 20+ s.
+                // Label, free space and icon come from the last probe (if any) and are refreshed in the background.
+                foreach (var d in Drives.List())
                 {
-                    var label = string.IsNullOrEmpty(d.VolumeLabel) ? d.DriveType.ToString() : d.VolumeLabel;
-                    entries.Add(new Entry(d.Name, $"{d.Name.TrimEnd('\\')}  ({label})", true, d.AvailableFreeSpace, DateTime.MinValue, true));
+                    drives[d.Name] = d;
+                    entries.Add(DriveEntry(d, Drives.LastKnown(d.Name)));
                 }
             }
             else
@@ -366,18 +375,27 @@ internal sealed class FilePane : UserControl
             return LoadDir(Directory.GetParent(path)?.FullName ?? "", null);
         }
 
+        // drives are matched by path: their display name changes once the volume label is known
         var keep = selectName != null ? new HashSet<string> { selectName }
-            : _list.SelectedItems.Cast<ListViewItem>().Select(i => i.Text).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            : _list.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag is Entry { IsDrive: true } d ? d.FullPath : i.Text)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var top = _list.TopItem?.Index ?? 0;
 
         _list.BeginUpdate();
         _list.Items.Clear();
         foreach (var e in entries)
         {
-            var item = new ListViewItem(e.Name) { Tag = e, ImageIndex = IconCache.Get(e.FullPath, e.IsDir, e.IsDrive) };
-            item.SubItems.Add(e.IsDrive ? FormatSize(e.Size) + " " + Loc.T("size.free") : e.IsDir ? "" : FormatSize(e.Size));
-            item.SubItems.Add(e.IsDrive ? "" : e.Modified.ToString("yyyy-MM-dd HH:mm"));
-            item.Selected = keep.Contains(e.Name);
+            var item = new ListViewItem(e.Name) { Tag = e };
+            item.SubItems.Add("");
+            item.SubItems.Add("");
+            if (e.IsDrive) ApplyDrive(item, drives[e.FullPath], Drives.LastKnown(e.FullPath));
+            else
+            {
+                item.ImageIndex = IconCache.Get(e.FullPath, e.IsDir, false);
+                item.SubItems[1].Text = e.IsDir ? "" : FormatSize(e.Size);
+                item.SubItems[2].Text = e.Modified.ToString("yyyy-MM-dd HH:mm");
+            }
+            item.Selected = keep.Contains(e.IsDrive ? e.FullPath : e.Name);
             _list.Items.Add(item);
         }
         _list.Sort();
@@ -388,7 +406,37 @@ internal sealed class FilePane : UserControl
         _path.Text = path.Length == 0 ? Loc.T("thispc") : path;
         SetupWatcher(path);
         UpdateStatus();
+        var gen = ++_loadGen;
+        foreach (var d in drives.Values) _ = UpdateDriveAsync(d, gen);
         return true;
+    }
+
+    private int _loadGen; // bumped on every load, so a late drive probe never touches a list that was reloaded since
+
+    private static Entry DriveEntry(DriveInfo d, DriveState? s) =>
+        new(d.Name, $"{d.Name.TrimEnd('\\')}  ({(s is { Ready: true, Label.Length: > 0 } ? s.Label : Drives.TypeLabel(d.DriveType))})",
+            true, s?.Free ?? 0, DateTime.MinValue, true);
+
+    /// <summary>Shows what is known about a drive: free space and real icon when ready, "not available" when not, else nothing yet.</summary>
+    private static void ApplyDrive(ListViewItem item, DriveInfo d, DriveState? s)
+    {
+        var e = DriveEntry(d, s);
+        item.Tag = e;
+        item.Text = e.Name;
+        item.ImageIndex = s is { Ready: true } ? IconCache.Get(d.Name, true, true) : IconCache.DriveStock(d.DriveType, s != null);
+        item.SubItems[1].Text = s == null ? "" : s.Ready ? FormatSize(s.Free) + " " + Loc.T("size.free") : Loc.T("drive.offline");
+        item.ForeColor = s is { Ready: false } ? SystemColors.GrayText : SystemColors.WindowText;
+    }
+
+    private async Task UpdateDriveAsync(DriveInfo d, int gen)
+    {
+        DriveState s;
+        try { s = await Drives.ProbeAsync(d); } catch { return; }
+        // back on the UI thread; skip if the pane was closed or reloaded meanwhile
+        if (IsDisposed || gen != _loadGen) return;
+        var item = _list.Items.Cast<ListViewItem>().FirstOrDefault(i => i.Tag is Entry { IsDrive: true } e
+            && string.Equals(e.FullPath, d.Name, StringComparison.OrdinalIgnoreCase));
+        if (item != null) ApplyDrive(item, d, s);
     }
 
     private void SetupWatcher(string path)

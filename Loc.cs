@@ -179,5 +179,7 @@ internal static class Loc
         ["drive.network"] = new[] { "Network drive", "Netzlaufwerk", "Unidad de red" },
         ["drive.local"] = new[] { "Local Disk", "Lokaler Datenträger", "Disco local" },
         ["drive.generic"] = new[] { "Drive", "Laufwerk", "Unidad" },
+        ["drive.offline"] = new[] { "Not available", "Nicht verfügbar", "No disponible" },
+        ["err.driveoffline"] = new[] { "The drive {0} is not available (disconnected or not ready).", "Das Laufwerk {0} ist nicht verfügbar (getrennt oder nicht bereit).", "La unidad {0} no está disponible (desconectada o no preparada)." },
     };
 }
